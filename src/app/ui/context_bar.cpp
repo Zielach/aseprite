@@ -749,6 +749,40 @@ protected:
   }
 };
 
+class ContextBar::LiquifyIntensityField : public IntEntry {
+public:
+  LiquifyIntensityField() : IntEntry(10, 500) {} // 0.1 to 5.0 scaled by 100
+
+protected:
+  void onValueChange() override
+  {
+    if (g_updatingFromCode)
+      return;
+
+    IntEntry::onValueChange();
+
+    Tool* tool = App::instance()->activeTool();
+    Preferences::instance().tool(tool).liquify.intensity(getValue() / 100.0);
+  }
+};
+
+class ContextBar::LiquifyFalloffField : public IntEntry {
+public:
+  LiquifyFalloffField() : IntEntry(100, 1000) {} // 1.0 to 10.0 scaled by 100
+
+protected:
+  void onValueChange() override
+  {
+    if (g_updatingFromCode)
+      return;
+
+    IntEntry::onValueChange();
+
+    Tool* tool = App::instance()->activeTool();
+    Preferences::instance().tool(tool).liquify.falloff(getValue() / 100.0);
+  }
+};
+
 class ContextBar::TransparentColorField : public HBox {
 public:
   TransparentColorField(ContextBar* owner, TooltipManager* tooltipManager)
@@ -1503,6 +1537,8 @@ private:
   ComboBox m_sample;
 };
 
+
+
 class ContextBar::AutoSelectLayerField : public CheckBox {
 public:
   AutoSelectLayerField() : CheckBox(Strings::context_bar_auto_select_layer()) { initTheme(); }
@@ -1940,10 +1976,17 @@ ContextBar::ContextBar(TooltipManager* tooltipManager, ColorBar* colorBar)
 
   addChild(m_autoSelectLayer = new AutoSelectLayerField());
 
+
   addChild(m_sprayBox = new HBox());
   m_sprayBox->addChild(m_sprayLabel = new Label(Strings::context_bar_spray()));
   m_sprayBox->addChild(m_sprayWidth = new SprayWidthField());
   m_sprayBox->addChild(m_spraySpeed = new SpraySpeedField());
+
+  addChild(m_liquifyBox = new HBox());
+  m_liquifyBox->addChild(m_liquifyIntensityLabel = new Label("Intensity"));
+  m_liquifyBox->addChild(m_liquifyIntensity = new LiquifyIntensityField());
+  m_liquifyBox->addChild(m_liquifyFalloffLabel = new Label("Falloff"));
+  m_liquifyBox->addChild(m_liquifyFalloff = new LiquifyFalloffField());
 
   addChild(m_selectBoxHelp = new Label(""));
   addChild(m_freehandBox = new HBox());
@@ -1997,6 +2040,8 @@ void ContextBar::onInitTheme(ui::InitThemeEvent& ev)
   m_sprayLabel->setStyle(theme->styles.miniLabel());
   m_toleranceLabel->setStyle(theme->styles.miniLabel());
   m_inkOpacityLabel->setStyle(theme->styles.miniLabel());
+  m_liquifyIntensityLabel->setStyle(theme->styles.miniLabel());
+  m_liquifyFalloffLabel->setStyle(theme->styles.miniLabel());
 }
 
 void ContextBar::onSizeHint(SizeHintEvent& ev)
@@ -2202,6 +2247,9 @@ void ContextBar::updateForTool(tools::Tool* tool)
 
     m_sprayWidth->setValue(toolPref->spray.width());
     m_spraySpeed->setValue(toolPref->spray.speed());
+    
+    m_liquifyIntensity->setValue((int)(toolPref->liquify.intensity() * 100));
+    m_liquifyFalloff->setValue((int)(toolPref->liquify.falloff() * 100));
   }
 
   const bool updateShade = (!m_inkShades->isVisible() && hasInkShades);
@@ -2243,6 +2291,9 @@ void ContextBar::updateForTool(tools::Tool* tool)
   const bool hasSprayOptions = tool && (tool->getPointShape(0)->isSpray() ||
                                         tool->getPointShape(1)->isSpray());
 
+  // True if the current tool is liquify
+  const bool isLiquify = tool && (tool->getId() == "liquify");
+
   const bool hasSelectOptions = tool &&
                                 (tool->getInk(0)->isSelection() || tool->getInk(1)->isSelection());
 
@@ -2257,6 +2308,7 @@ void ContextBar::updateForTool(tools::Tool* tool)
 
   const bool withDithering = tool && (tool->getInk(0)->withDitheringOptions() ||
                                       tool->getInk(1)->withDitheringOptions());
+
 
   // True if the tool & brush support dynamics
   const bool supportDynamics = (isFreehand && !isFilled && // TODO add support for dynamics to
@@ -2287,6 +2339,7 @@ void ContextBar::updateForTool(tools::Tool* tool)
   m_contiguous->setVisible(hasTolerance);
   m_paintBucketSettings->setVisible(hasTolerance);
   m_sprayBox->setVisible(hasSprayOptions);
+  m_liquifyBox->setVisible(isLiquify);
   m_selectionOptionsBox->setVisible(hasSelectOptions);
   m_gradientType->setVisible(withDithering);
   m_ditheringSelector->setVisible(withDithering);
@@ -2305,6 +2358,7 @@ void ContextBar::updateForTool(tools::Tool* tool)
     updateSliceFields(UIContext::instance()->activeSite());
 
   m_fontSelector->setVisible(isText);
+
 
   // Update ink shades with the current selected palette entries
   if (updateShade)

@@ -509,6 +509,10 @@
       <option id="min_velocity_threshold" type="double" default="0.1" />
       <option id="max_velocity_threshold" type="double" default="0.9" />
     </section>
+    <section id="liquify">
+      <option id="intensity" type="double" default="1.5" />
+      <option id="falloff" type="double" default="3.0" />
+    </section>
   </tool>
 
   <document>

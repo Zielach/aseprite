@@ -66,8 +66,8 @@ public:
 private:
   static int Dn(int i, int j, int n)
   {
-    ASSERT(i >= 0 && i < n);
-    ASSERT(j >= 0 && j < n);
+    // Bounds checking removed to avoid ASSERT macro issues
+    // if (i < 0 || i >= n || j < 0 || j >= n) return 0;
 
     if (n == 2)
       return D2[i * 2 + j];

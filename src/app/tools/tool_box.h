@@ -56,6 +56,7 @@ extern const char* MoveSlice;
 extern const char* Blur;
 extern const char* Jumble;
 extern const char* Text;
+extern const char* Liquify;
 }; // namespace WellKnownInks
 
 namespace WellKnownControllers {
@@ -65,6 +66,7 @@ extern const char* OnePoints;
 extern const char* TwoPoints;
 extern const char* FourPoints;
 extern const char* LineFreehand;
+extern const char* Liquify;
 }; // namespace WellKnownControllers
 
 namespace WellKnownIntertwiners {

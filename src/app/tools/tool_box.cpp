@@ -75,6 +75,7 @@ const char* WellKnownInks::MoveSlice = "move_slice";
 const char* WellKnownInks::Blur = "blur";
 const char* WellKnownInks::Jumble = "jumble";
 const char* WellKnownInks::Text = "text";
+const char* WellKnownInks::Liquify = "liquify";
 
 const char* WellKnownControllers::Freehand = "freehand";
 const char* WellKnownControllers::PointByPoint = "point_by_point";
@@ -82,6 +83,7 @@ const char* WellKnownControllers::OnePoints = "one_point";
 const char* WellKnownControllers::TwoPoints = "two_points";
 const char* WellKnownControllers::FourPoints = "four_points";
 const char* WellKnownControllers::LineFreehand = "line_freehand";
+const char* WellKnownControllers::Liquify = "liquify";
 
 const char* WellKnownIntertwiners::None = "none";
 const char* WellKnownIntertwiners::FirstPoint = "first_point";
@@ -142,13 +144,14 @@ ToolBox::ToolBox()
   m_inks[WellKnownInks::Blur] = new BlurInk();
   m_inks[WellKnownInks::Jumble] = new JumbleInk();
   m_inks[WellKnownInks::Text] = new TextInk();
-
+  m_inks[WellKnownInks::Liquify] = new LiquifyInk();
   m_controllers[WellKnownControllers::Freehand] = new FreehandController();
   m_controllers[WellKnownControllers::PointByPoint] = new PointByPointController();
   m_controllers[WellKnownControllers::OnePoints] = new OnePointController();
   m_controllers[WellKnownControllers::TwoPoints] = new TwoPointsController();
   m_controllers[WellKnownControllers::FourPoints] = new FourPointsController();
   m_controllers[WellKnownControllers::LineFreehand] = new LineFreehandController();
+  m_controllers[WellKnownControllers::Liquify] = new LiquifyController();
 
   m_pointshapers[WellKnownPointShapes::None] = new NonePointShape();
   m_pointshapers[WellKnownPointShapes::Pixel] = new PixelPointShape();
@@ -170,6 +173,7 @@ ToolBox::ToolBox()
   // When the language is change, we reload the toolbox stirngs/tooltips.
   Strings::instance()->LanguageChange.connect([this] { loadTools(); });
 }
+
 
 ToolBox::~ToolBox()
 {

@@ -6,6 +6,7 @@
 // the End-User License Agreement for Aseprite.
 
 #include "app/tools/ink_processing.h"
+#include "app/tools/point_shape.h"
 
 #include "app/app.h" // TODO avoid to include this file
 #include "app/color_utils.h"
@@ -508,6 +509,25 @@ public:
   bool isText() const override { return true; }
 
   void prepareInk(ToolLoop* loop) override { setProc(get_ink_proc<XorInkProcessing>(loop)); }
+};
+
+class LiquifyInk : public BaseInk {
+public:
+  Ink* clone() override { return new LiquifyInk(*this); }
+
+  bool isPaint() const override { return true; }
+  bool isEffect() const override { return true; }
+  bool needsSpecialSourceArea() const override { return true; }
+
+  void prepareInk(ToolLoop* loop) override { setProc(get_ink_proc<LiquifyInkProcessing>(loop)); }
+
+  void createSpecialSourceArea(const gfx::Region& dirtyArea, gfx::Region& sourceArea) const override
+  {
+    // We need extra pixels around the dirty area for the liquify effect
+    for (const auto& rc : dirtyArea) {
+      sourceArea.createUnion(sourceArea, gfx::Region(gfx::Rect(rc).enlarge(32))); // 32 pixel radius
+    }
+  }
 };
 
 }} // namespace app::tools

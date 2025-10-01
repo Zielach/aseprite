@@ -529,4 +529,10 @@ private:
   Controller* m_controller;
 };
 
+class LiquifyController : public FreehandController {
+public:
+  // Use the default FreehandController behavior
+  // The liquify effect will be handled by the ink processing
+};
+
 }} // namespace app::tools

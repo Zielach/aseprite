@@ -647,7 +647,7 @@ Doc* Doc::duplicate(DuplicateType type) const
       auto tilesetCopy = new Tileset(spriteCopy, tileset);
       spriteCopy->tilesets()->add(tilesetCopy);
 
-      ASSERT(tilesetCopy->sprite() == spriteCopy)
+      ASSERT(tilesetCopy->sprite() == spriteCopy);
     }
   }
 

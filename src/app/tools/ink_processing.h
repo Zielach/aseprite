@@ -6,6 +6,7 @@
 // the End-User License Agreement for Aseprite.
 
 #include "app/color_utils.h"
+#include "app/pref/preferences.h"
 #include "app/tools/symmetry.h"
 #include "app/util/wrap_point.h"
 #include "app/util/wrap_value.h"
@@ -22,6 +23,7 @@
 #include "gfx/rgb.h"
 #include "render/dithering.h"
 #include "render/gradient.h"
+#include <cmath>
 
 namespace app { namespace tools {
 
@@ -2014,6 +2016,163 @@ void BrushCopyInkProcessing<GrayscaleTraits>::processPixel(int x, int y)
   }
   *m_dstAddress = c;
 }
+
+//////////////////////////////////////////////////////////////////////
+// Liquify Ink Processing
+//////////////////////////////////////////////////////////////////////
+
+template<typename ImageTraits>
+class LiquifyInkProcessing : public DoubleInkProcessing<LiquifyInkProcessing<ImageTraits>, ImageTraits> {
+public:
+  typedef DoubleInkProcessing<LiquifyInkProcessing<ImageTraits>, ImageTraits> base;
+
+  LiquifyInkProcessing(ToolLoop* loop)
+    : m_brushSize(loop->getBrush()->size())
+    , m_srcImage(nullptr)
+    , m_centerX(0)
+    , m_centerY(0)
+    , m_lastCenterX(0)
+    , m_lastCenterY(0)
+    , m_initialized(false)
+    , m_smoothMoveX(0.0)
+    , m_smoothMoveY(0.0)
+    , m_totalDisplacementX(0.0)
+    , m_totalDisplacementY(0.0)
+  {
+    // Get liquify settings from preferences
+    auto& toolPref = Preferences::instance().tool(loop->getTool());
+    m_intensity = toolPref.liquify.intensity();
+    m_falloff = toolPref.liquify.falloff();
+  }
+
+  void initIterators(ToolLoop* loop, int x1, int y)
+  {
+    m_srcAddress = (typename ImageTraits::address_t)loop->getSrcImage()->getPixelAddress(x1, y);
+    m_dstAddress = (typename ImageTraits::address_t)loop->getDstImage()->getPixelAddress(x1, y);
+    m_srcImage = loop->getSrcImage();
+  }
+
+  void prepareForPointShape(ToolLoop* loop,
+                            bool firstPoint,
+                            int x,
+                            int y,
+                            doc::SymmetryIndex index) override
+  {
+    // Adjust for brush center - the x,y passed in is the top-left corner
+    // We need to offset by half the brush size to get the actual center
+    int brushCenterX = x + m_brushSize / 2;
+    int brushCenterY = y + m_brushSize / 2;
+    
+    if (firstPoint) {
+      m_centerX = brushCenterX;
+      m_centerY = brushCenterY;
+      m_lastCenterX = brushCenterX;
+      m_lastCenterY = brushCenterY;
+      m_smoothMoveX = 0.0;
+      m_smoothMoveY = 0.0;
+      m_totalDisplacementX = 0.0;
+      m_totalDisplacementY = 0.0;
+      m_initialized = true;
+    } else {
+      // Calculate raw movement (current position - previous position)
+      double rawMoveX = brushCenterX - m_lastCenterX;
+      double rawMoveY = brushCenterY - m_lastCenterY;
+      
+      // Apply smoothing to reduce jitter (exponential moving average)
+      const double smoothingFactor = 0.4; // Balanced smoothing
+      m_smoothMoveX = m_smoothMoveX * (1.0 - smoothingFactor) + rawMoveX * smoothingFactor;
+      m_smoothMoveY = m_smoothMoveY * (1.0 - smoothingFactor) + rawMoveY * smoothingFactor;
+      
+      // Apply minimum movement threshold to prevent tiny jittery movements
+      const double minMovement = 0.2;
+      if (std::abs(m_smoothMoveX) < minMovement) m_smoothMoveX = 0.0;
+      if (std::abs(m_smoothMoveY) < minMovement) m_smoothMoveY = 0.0;
+      
+      // Simple accumulation: just add the current movement
+      m_totalDisplacementX += m_smoothMoveX;
+      m_totalDisplacementY += m_smoothMoveY;
+      
+      // Update centers as we drag
+      m_lastCenterX = m_centerX;
+      m_lastCenterY = m_centerY;
+      m_centerX = brushCenterX;
+      m_centerY = brushCenterY;
+    }
+  }
+
+  void processPixel(int x, int y)
+  {
+    // Always copy source to destination first
+    *m_dstAddress = *m_srcAddress;
+    
+    if (!m_initialized) {
+      return;
+    }
+    
+    // Calculate distance from brush center
+    int dx = x - m_centerX;
+    int dy = y - m_centerY;
+    double distance = std::sqrt(dx * dx + dy * dy);
+    double radius = m_brushSize / 2.0;
+    
+    // Only process pixels within the brush radius
+    if (distance > radius) {
+      return;
+    }
+    
+    // Calculate strength based on distance from center with smooth falloff
+    double normalizedDistance = distance / radius;
+    double strength = 1.0 - (normalizedDistance * normalizedDistance);
+    
+    // Apply falloff setting for more gradual falloff
+    strength = std::pow(strength, m_falloff);
+    
+    // Only apply effect if strength is significant
+    if (strength < 0.01) {
+      return;
+    }
+    
+    // Use accumulated displacement but cap it to prevent black hole
+    double maxDisplacement = m_brushSize * 0.5; // Cap at half brush size
+    double cappedDispX = std::max(-maxDisplacement, std::min(maxDisplacement, m_totalDisplacementX));
+    double cappedDispY = std::max(-maxDisplacement, std::min(maxDisplacement, m_totalDisplacementY));
+    
+    double moveX = cappedDispX * strength * m_intensity;
+    double moveY = cappedDispY * strength * m_intensity;
+    
+    // For first click, create a subtle outward push
+    if (m_totalDisplacementX == 0.0 && m_totalDisplacementY == 0.0) {
+      double angle = std::atan2(dy, dx);
+      moveX = std::cos(angle) * strength * m_intensity * 0.3;
+      moveY = std::sin(angle) * strength * m_intensity * 0.3;
+    }
+    
+    // Calculate where this pixel should come from (reverse displacement)
+    int sourceX = x - (int)moveX;
+    int sourceY = y - (int)moveY;
+    
+    // Clamp to image bounds
+    sourceX = std::max(0, std::min(sourceX, (int)m_srcImage->width() - 1));
+    sourceY = std::max(0, std::min(sourceY, (int)m_srcImage->height() - 1));
+    
+    // Sample from the source position
+    *m_dstAddress = get_pixel_fast<ImageTraits>(m_srcImage, sourceX, sourceY);
+  }
+
+protected:
+  int m_brushSize;
+  const Image* m_srcImage;
+  int m_centerX, m_centerY;
+  int m_lastCenterX, m_lastCenterY;
+  bool m_initialized;
+  double m_intensity;
+  double m_falloff;
+  double m_smoothMoveX, m_smoothMoveY;
+  
+  // Simple displacement tracking
+  double m_totalDisplacementX, m_totalDisplacementY;
+};
+
 
 //////////////////////////////////////////////////////////////////////
 

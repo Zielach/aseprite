@@ -1514,6 +1514,14 @@
             intertwine="as_lines"
             tracepolicy="overlap"
             default_brush_size="16" />
+      <tool id="liquify"
+            text="@.liquify"
+            ink="liquify"
+            controller="liquify"
+            pointshape="brush"
+            intertwine="as_lines"
+            tracepolicy="accumulate"
+            default_brush_size="32" />
     </group>
 
     <group id="text">
