@@ -17,6 +17,7 @@
 #include "app/color.h"
 #include "app/color_utils.h"
 #include "app/doc.h"
+#include "app/pref/preferences.h"
 #include "app/snap_to_grid.h"
 #include "app/tools/controller.h"
 #include "app/tools/ink.h"
@@ -234,6 +235,11 @@ void BrushPreview::show(const gfx::Point& screenPos)
   }
   else {
     m_type = CROSSHAIR;
+  }
+  
+  // Force brush boundaries for liquify tool to show influence range
+  if (tool && tool->getId() == "liquify") {
+    m_type |= BRUSH_BOUNDARIES;
   }
 
   bool showPreview = false;
@@ -477,6 +483,28 @@ void BrushPreview::show(const gfx::Point& screenPos)
           gfx::Point pos(layerBounds.w / 2 - proj.applyX(layerBounds.w % 2),
                          layerBounds.h / 2 - proj.applyY(layerBounds.h % 2));
           strokeBrushBoundaries(&g, pos, paint);
+          
+          // Draw influence range for liquify tool
+          tools::Tool* tool = m_editor->getCurrentEditorTool();
+          if (tool && tool->getId() == "liquify") {
+            // Get the influence range multiplier from preferences
+            auto& toolPref = Preferences::instance().tool(tool);
+            double influenceRange = toolPref.liquify.influenceRange();
+            
+            // Create a scaled path for the influence range
+            gfx::Path influencePath;
+            gfx::Matrix scaleMatrix = gfx::Matrix::MakeScale(influenceRange);
+            gfx::Matrix combinedMatrix;
+            combinedMatrix.setConcat(proj.scaleMatrix(), scaleMatrix);
+            m_brushBoundaries.path().transform(combinedMatrix, &influencePath);
+            influencePath.offset(pos.x, pos.y);
+            
+            // Draw the influence range with a red outline
+            os::Paint redPaint;
+            redPaint.style(os::Paint::Stroke);
+            redPaint.color(gfx::rgba(255, 0, 0, 255)); // Red color
+            g.drawPath(influencePath, redPaint);
+          }
         }
 
 #if LAF_SKIA

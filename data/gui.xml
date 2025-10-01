@@ -617,6 +617,7 @@
 
       <key tool="blur" shortcut="R" />
       <key tool="jumble" shortcut="R" />
+      <key tool="liquify" shortcut="Shift+R" />
 
       <key tool="text" shortcut="T" />
     </tools>

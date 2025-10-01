@@ -40,7 +40,7 @@ using BrushRef = std::shared_ptr<Brush>;
 class Brush {
 public:
   static const int kMinBrushSize = 1;
-  static const int kMaxBrushSize = 64;
+  static const int kMaxBrushSize = 512;
 
   enum class ImageColor { MainColor, BackgroundColor, BothColors };
 

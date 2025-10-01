@@ -783,6 +783,47 @@ protected:
   }
 };
 
+class ContextBar::LiquifyInfluenceField : public IntEntry {
+public:
+  LiquifyInfluenceField() : IntEntry(1, 5) {
+    setSuffix("x");
+  }
+
+protected:
+  void onChange() override
+  {
+    if (g_updatingFromCode)
+      return;
+
+    IntEntry::onChange();
+
+    Tool* tool = App::instance()->activeTool();
+    Preferences::instance().tool(tool).liquify.influenceRange(getValue());
+  }
+};
+
+class ContextBar::LiquifyModeField : public ComboBox {
+public:
+  LiquifyModeField() {
+    addItem("Move");
+    addItem("Inflate");
+    addItem("Deflate");
+    addItem("Snake Hook");
+  }
+
+protected:
+  void onChange() override
+  {
+    if (g_updatingFromCode)
+      return;
+
+    ComboBox::onChange();
+
+    Tool* tool = App::instance()->activeTool();
+    Preferences::instance().tool(tool).liquify.mode(getSelectedItemIndex());
+  }
+};
+
 class ContextBar::TransparentColorField : public HBox {
 public:
   TransparentColorField(ContextBar* owner, TooltipManager* tooltipManager)
@@ -1983,10 +2024,14 @@ ContextBar::ContextBar(TooltipManager* tooltipManager, ColorBar* colorBar)
   m_sprayBox->addChild(m_spraySpeed = new SpraySpeedField());
 
   addChild(m_liquifyBox = new HBox());
+  m_liquifyBox->addChild(m_liquifyModeLabel = new Label("Mode"));
+  m_liquifyBox->addChild(m_liquifyMode = new LiquifyModeField());
   m_liquifyBox->addChild(m_liquifyIntensityLabel = new Label("Intensity"));
   m_liquifyBox->addChild(m_liquifyIntensity = new LiquifyIntensityField());
   m_liquifyBox->addChild(m_liquifyFalloffLabel = new Label("Falloff"));
   m_liquifyBox->addChild(m_liquifyFalloff = new LiquifyFalloffField());
+  m_liquifyBox->addChild(m_liquifyInfluenceLabel = new Label("Influence"));
+  m_liquifyBox->addChild(m_liquifyInfluence = new LiquifyInfluenceField());
 
   addChild(m_selectBoxHelp = new Label(""));
   addChild(m_freehandBox = new HBox());
@@ -2040,8 +2085,10 @@ void ContextBar::onInitTheme(ui::InitThemeEvent& ev)
   m_sprayLabel->setStyle(theme->styles.miniLabel());
   m_toleranceLabel->setStyle(theme->styles.miniLabel());
   m_inkOpacityLabel->setStyle(theme->styles.miniLabel());
+  m_liquifyModeLabel->setStyle(theme->styles.miniLabel());
   m_liquifyIntensityLabel->setStyle(theme->styles.miniLabel());
   m_liquifyFalloffLabel->setStyle(theme->styles.miniLabel());
+  m_liquifyInfluenceLabel->setStyle(theme->styles.miniLabel());
 }
 
 void ContextBar::onSizeHint(SizeHintEvent& ev)
@@ -2245,11 +2292,13 @@ void ContextBar::updateForTool(tools::Tool* tool)
 
     m_freehandAlgo->setFreehandAlgorithm(toolPref->freehandAlgorithm());
 
-    m_sprayWidth->setValue(toolPref->spray.width());
-    m_spraySpeed->setValue(toolPref->spray.speed());
-    
-    m_liquifyIntensity->setValue((int)(toolPref->liquify.intensity() * 100));
-    m_liquifyFalloff->setValue((int)(toolPref->liquify.falloff() * 100));
+  m_sprayWidth->setValue(toolPref->spray.width());
+  m_spraySpeed->setValue(toolPref->spray.speed());
+  
+  m_liquifyMode->setSelectedItemIndex(toolPref->liquify.mode());
+  m_liquifyIntensity->setValue((int)(toolPref->liquify.intensity() * 100));
+  m_liquifyFalloff->setValue((int)(toolPref->liquify.falloff() * 100));
+  m_liquifyInfluence->setValue((int)toolPref->liquify.influenceRange());
   }
 
   const bool updateShade = (!m_inkShades->isVisible() && hasInkShades);

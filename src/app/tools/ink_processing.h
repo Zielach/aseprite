@@ -24,6 +24,7 @@
 #include "render/dithering.h"
 #include "render/gradient.h"
 #include <cmath>
+#include <map>
 
 namespace app { namespace tools {
 
@@ -2038,11 +2039,14 @@ public:
     , m_smoothMoveY(0.0)
     , m_totalDisplacementX(0.0)
     , m_totalDisplacementY(0.0)
+    , m_currentSymmetryIndex(doc::SymmetryIndex::ORIGINAL)
   {
     // Get liquify settings from preferences
     auto& toolPref = Preferences::instance().tool(loop->getTool());
     m_intensity = toolPref.liquify.intensity();
     m_falloff = toolPref.liquify.falloff();
+    m_influenceRange = toolPref.liquify.influenceRange();
+    m_mode = toolPref.liquify.mode();
   }
 
   void initIterators(ToolLoop* loop, int x1, int y)
@@ -2063,41 +2067,60 @@ public:
     int brushCenterX = x + m_brushSize / 2;
     int brushCenterY = y + m_brushSize / 2;
     
-    if (firstPoint) {
-      m_centerX = brushCenterX;
-      m_centerY = brushCenterY;
-      m_lastCenterX = brushCenterX;
-      m_lastCenterY = brushCenterY;
-      m_smoothMoveX = 0.0;
-      m_smoothMoveY = 0.0;
-      m_totalDisplacementX = 0.0;
-      m_totalDisplacementY = 0.0;
-      m_initialized = true;
-    } else {
-      // Calculate raw movement (current position - previous position)
-      double rawMoveX = brushCenterX - m_lastCenterX;
-      double rawMoveY = brushCenterY - m_lastCenterY;
-      
-      // Apply smoothing to reduce jitter (exponential moving average)
-      const double smoothingFactor = 0.4; // Balanced smoothing
-      m_smoothMoveX = m_smoothMoveX * (1.0 - smoothingFactor) + rawMoveX * smoothingFactor;
-      m_smoothMoveY = m_smoothMoveY * (1.0 - smoothingFactor) + rawMoveY * smoothingFactor;
-      
-      // Apply minimum movement threshold to prevent tiny jittery movements
-      const double minMovement = 0.2;
-      if (std::abs(m_smoothMoveX) < minMovement) m_smoothMoveX = 0.0;
-      if (std::abs(m_smoothMoveY) < minMovement) m_smoothMoveY = 0.0;
-      
-      // Simple accumulation: just add the current movement
-      m_totalDisplacementX += m_smoothMoveX;
-      m_totalDisplacementY += m_smoothMoveY;
-      
-      // Update centers as we drag
-      m_lastCenterX = m_centerX;
-      m_lastCenterY = m_centerY;
-      m_centerX = brushCenterX;
-      m_centerY = brushCenterY;
+    // Only track displacement for the original stroke to avoid symmetry interference
+    if (index == doc::SymmetryIndex::ORIGINAL) {
+      if (firstPoint) {
+        m_centerX = brushCenterX;
+        m_centerY = brushCenterY;
+        m_lastCenterX = brushCenterX;
+        m_lastCenterY = brushCenterY;
+        m_initialCenterX = brushCenterX; // Store fixed reference point
+        m_initialCenterY = brushCenterY; // Store fixed reference point
+        m_smoothMoveX = 0.0;
+        m_smoothMoveY = 0.0;
+        m_totalDisplacementX = 0.0;
+        m_totalDisplacementY = 0.0;
+        m_initialized = true;
+        
+        // Clear displacement buffer for new stroke
+        m_displacementBuffer.clear();
+      } else {
+        // Calculate raw movement (current position - previous position)
+        double rawMoveX = brushCenterX - m_lastCenterX;
+        double rawMoveY = brushCenterY - m_lastCenterY;
+        
+        // Apply smoothing to reduce jitter (exponential moving average)
+        const double smoothingFactor = 0.4; // Balanced smoothing
+        m_smoothMoveX = m_smoothMoveX * (1.0 - smoothingFactor) + rawMoveX * smoothingFactor;
+        m_smoothMoveY = m_smoothMoveY * (1.0 - smoothingFactor) + rawMoveY * smoothingFactor;
+        
+        // Apply minimum movement threshold to prevent tiny jittery movements
+        const double minMovement = 0.2;
+        if (std::abs(m_smoothMoveX) < minMovement) m_smoothMoveX = 0.0;
+        if (std::abs(m_smoothMoveY) < minMovement) m_smoothMoveY = 0.0;
+        
+        // Simple accumulation with slight decay to prevent infinite buildup
+        m_totalDisplacementX += m_smoothMoveX;
+        m_totalDisplacementY += m_smoothMoveY;
+        
+        // Apply slight decay to prevent displacement from growing too large
+        const double decayFactor = 0.98; // Very slight decay
+        m_totalDisplacementX *= decayFactor;
+        m_totalDisplacementY *= decayFactor;
+        
+        // Update previous position BEFORE updating current position
+        m_lastCenterX = brushCenterX;
+        m_lastCenterY = brushCenterY;
+      }
     }
+    
+    // Store the current symmetry index for use in processPixel
+    m_currentSymmetryIndex = index;
+    
+    // For all strokes (original and symmetry), set the center to the current brush position
+    // This ensures each stroke uses its own brush center for displacement calculations
+    m_centerX = brushCenterX;
+    m_centerY = brushCenterY;
   }
 
   void processPixel(int x, int y)
@@ -2115,48 +2138,238 @@ public:
     double distance = std::sqrt(dx * dx + dy * dy);
     double radius = m_brushSize / 2.0;
     
-    // Only process pixels within the brush radius
-    if (distance > radius) {
+    // Two-tier system:
+    // 1. Influence range: larger area where tool "sees" pixels for calculations
+    // 2. Effect range: smaller area where pixels actually get modified
+    double influenceRadius = radius * m_influenceRange; // Configurable influence area
+    double effectRadius = radius;                       // Normal brush size for actual effect
+    
+    // Only process pixels within the influence range
+    if (distance > influenceRadius) {
       return;
     }
     
     // Calculate strength based on distance from center with smooth falloff
-    double normalizedDistance = distance / radius;
+    // Use influence radius for normalization to make the effect work across the full influence range
+    double normalizedDistance = distance / influenceRadius;
     double strength = 1.0 - (normalizedDistance * normalizedDistance);
     
     // Apply falloff setting for more gradual falloff
     strength = std::pow(strength, m_falloff);
     
+    // For deflate mode, use a more generous strength calculation
+    if (m_mode == 2) {
+      strength = 1.0 - normalizedDistance; // Linear falloff for deflate
+      if (strength < 0.1) strength = 0.1; // Minimum strength
+    }
+    
+    // Two-tier strength calculation:
+    // - Full strength within effect range
+    // - Reduced strength in influence-only range
+    double effectStrength = strength;
+    if (distance > effectRadius) {
+      // In influence-only range: reduce strength significantly
+      double influenceDistance = (distance - effectRadius) / (influenceRadius - effectRadius);
+      effectStrength = strength * (1.0 - influenceDistance) * 0.5; // Fade to 50% strength
+    }
+    
     // Only apply effect if strength is significant
-    if (strength < 0.01) {
+    if (effectStrength < 0.01) {
       return;
     }
     
-    // Use accumulated displacement but cap it to prevent black hole
-    double maxDisplacement = m_brushSize * 0.5; // Cap at half brush size
-    double cappedDispX = std::max(-maxDisplacement, std::min(maxDisplacement, m_totalDisplacementX));
-    double cappedDispY = std::max(-maxDisplacement, std::min(maxDisplacement, m_totalDisplacementY));
+    // For persistent effect, we need to consider the accumulated displacement
+    // and apply it to pixels that are currently being processed
+    // This creates a "memory" effect where pixels remember their displacement
     
-    double moveX = cappedDispX * strength * m_intensity;
-    double moveY = cappedDispY * strength * m_intensity;
+    // Calculate displacement based on mode
+    double moveX = 0.0, moveY = 0.0;
     
-    // For first click, create a subtle outward push
-    if (m_totalDisplacementX == 0.0 && m_totalDisplacementY == 0.0) {
-      double angle = std::atan2(dy, dx);
-      moveX = std::cos(angle) * strength * m_intensity * 0.3;
-      moveY = std::sin(angle) * strength * m_intensity * 0.3;
+    if (m_mode == 0) { // Move mode
+      // Use accumulated displacement but cap it to prevent black hole
+      double maxDisplacement = m_brushSize * 0.8; // Increased cap for more visible effect
+      double cappedDispX = std::max(-maxDisplacement, std::min(maxDisplacement, m_totalDisplacementX));
+      double cappedDispY = std::max(-maxDisplacement, std::min(maxDisplacement, m_totalDisplacementY));
+      
+      // If no accumulated movement (initial click), don't apply any effect
+      double moveLength = std::sqrt(cappedDispX * cappedDispX + cappedDispY * cappedDispY);
+      if (moveLength < 0.1) {
+        moveX = 0.0;
+        moveY = 0.0;
+      } else {
+        // Apply symmetry transformation to displacement
+        double dispX = cappedDispX;
+        double dispY = cappedDispY;
+        
+        switch (m_currentSymmetryIndex) {
+          case doc::SymmetryIndex::FLIPPED_X:
+            dispX = -cappedDispX; // Flip X displacement
+            break;
+          case doc::SymmetryIndex::FLIPPED_Y:
+            dispY = -cappedDispY; // Flip Y displacement
+            break;
+          case doc::SymmetryIndex::FLIPPED_XY:
+            dispX = -cappedDispX; // Flip both
+            dispY = -cappedDispY;
+            break;
+          case doc::SymmetryIndex::ROTATED_90:
+            dispX = -cappedDispY; // Rotate 90 degrees
+            dispY = cappedDispX;
+            break;
+          case doc::SymmetryIndex::ROTATED_270:
+            dispX = cappedDispY; // Rotate 270 degrees
+            dispY = -cappedDispX;
+            break;
+          case doc::SymmetryIndex::ROT_FLIP_90:
+            dispX = cappedDispY; // Rotate 90 and flip
+            dispY = cappedDispX;
+            break;
+          case doc::SymmetryIndex::ROT_FLIP_270:
+            dispX = -cappedDispY; // Rotate 270 and flip
+            dispY = -cappedDispX;
+            break;
+          default:
+            // ORIGINAL - use displacement as-is
+            break;
+        }
+        
+        // Use the displacement directly for persistent effect
+        moveX = dispX * effectStrength * m_intensity;
+        moveY = dispY * effectStrength * m_intensity;
+      }
+    }
+    else if (m_mode == 1) { // Inflate mode
+      // Inflate: pixels move outward from center
+      // Only apply effect if there's accumulated movement
+      double moveLength = std::sqrt(m_totalDisplacementX * m_totalDisplacementX + m_totalDisplacementY * m_totalDisplacementY);
+      if (moveLength < 0.1) {
+        moveX = 0.0;
+        moveY = 0.0;
+      } else {
+        // Calculate direction from center to pixel
+        double inflateDx = x - m_centerX;
+        double inflateDy = y - m_centerY;
+        
+        // Simple direction calculation
+        double inflateStrength = effectStrength * m_intensity * 4.0; // Strong effect
+        moveX = inflateDx * inflateStrength * 0.1; // Scale down the movement
+        moveY = inflateDy * inflateStrength * 0.1; // Scale down the movement
+      }
+    }
+    else if (m_mode == 2) { // Deflate mode
+      // Deflate: pixels move toward center (opposite of inflate)
+      // Only apply effect if there's accumulated movement
+      double moveLength = std::sqrt(m_totalDisplacementX * m_totalDisplacementX + m_totalDisplacementY * m_totalDisplacementY);
+      if (moveLength < 0.1) {
+        moveX = 0.0;
+        moveY = 0.0;
+      } else {
+        // Calculate direction from center to pixel (same as inflate)
+        double deflateDx = x - m_centerX;
+        double deflateDy = y - m_centerY;
+        
+        // Use same strength calculation as inflate but reverse the direction
+        double deflateStrength = effectStrength * m_intensity * 4.0; // Strong effect
+        moveX = -deflateDx * deflateStrength * 0.1; // Negative to move toward center
+        moveY = -deflateDy * deflateStrength * 0.1; // Negative to move toward center
+      }
+    }
+    else if (m_mode == 3) { // Snake Hook mode
+      // Snake Hook: elongate and stretch pixels along movement direction
+      // This creates a sculpting effect similar to Blender's snake hook
+      
+      // Use accumulated displacement for persistent effect
+      double maxDisplacement = m_brushSize * 0.8; // Increased cap for more freedom
+      double cappedDispX = std::max(-maxDisplacement, std::min(maxDisplacement, m_totalDisplacementX));
+      double cappedDispY = std::max(-maxDisplacement, std::min(maxDisplacement, m_totalDisplacementY));
+      
+      // Calculate the movement direction from accumulated displacement
+      double moveDirX = cappedDispX;
+      double moveDirY = cappedDispY;
+      double moveLength = std::sqrt(moveDirX * moveDirX + moveDirY * moveDirY);
+      
+      // If no accumulated movement (initial click), don't apply any effect
+      if (moveLength < 0.1) {
+        moveX = 0.0;
+        moveY = 0.0;
+      } else {
+        // Normalize the movement direction
+        moveDirX /= moveLength;
+        moveDirY /= moveLength;
+        
+        // Calculate the distance from initial center for falloff (fixed reference)
+        double centerDx = x - m_initialCenterX;
+        double centerDy = y - m_initialCenterY;
+        double centerDistance = std::sqrt(centerDx * centerDx + centerDy * centerDy);
+        
+        // Snake hook strength based on distance from center and accumulated displacement
+        double snakeStrength = effectStrength * m_intensity * 2.5; // Moderate base strength
+        
+        // 1. PRIMARY ELONGATION: Stretch along movement direction (like Blender's main effect)
+        double elongationFactor = moveLength * 0.8; // Stronger elongation
+        double elongationX = moveDirX * elongationFactor * snakeStrength;
+        double elongationY = moveDirY * elongationFactor * snakeStrength;
+        
+        // 2. MAGNIFY EFFECT: Preserve volume by adding perpendicular expansion
+        // This prevents the "thinning" that happens with pure elongation
+        double perpDirX = -moveDirY; // Perpendicular to movement direction
+        double perpDirY = moveDirX;
+        double magnifyFactor = moveLength * 0.3; // Moderate magnify to preserve volume
+        double magnifyX = perpDirX * magnifyFactor * snakeStrength * 0.5;
+        double magnifyY = perpDirY * magnifyFactor * snakeStrength * 0.5;
+        
+        // 3. RAKE EFFECT: Add subtle twisting/rotation along the stroke
+        // This creates the "snake-like" twisting motion (much more subtle)
+        double rakeAngle = moveLength * 0.02; // Much smaller twisting angle
+        double cosRake = std::cos(rakeAngle);
+        double sinRake = std::sin(rakeAngle);
+        
+        // Apply rotation to the radial direction for twisting effect
+        double radialDx = x - m_initialCenterX;
+        double radialDy = y - m_initialCenterY;
+        double rakeX = (radialDx * cosRake - radialDy * sinRake) * snakeStrength * 0.05; // Much weaker
+        double rakeY = (radialDx * sinRake + radialDy * cosRake) * snakeStrength * 0.05; // Much weaker
+        
+        // 4. ELASTIC DEFORMATION: Add fluid, natural movement
+        // This makes the deformation more organic and less rigid
+        double elasticFactor = effectStrength * 0.4; // Elastic component
+        double elasticX = moveDirX * elasticFactor * m_intensity;
+        double elasticY = moveDirY * elasticFactor * m_intensity;
+        
+        // Combine all effects for a more "snakey" result
+        moveX = elongationX + magnifyX + rakeX + elasticX;
+        moveY = elongationY + magnifyY + rakeY + elasticY;
+      }
     }
     
-    // Calculate where this pixel should come from (reverse displacement)
-    int sourceX = x - (int)moveX;
-    int sourceY = y - (int)moveY;
+    // Store displacement in buffer for persistent effect
+    auto pixelKey = std::make_pair(x, y);
+    auto& storedDisp = m_displacementBuffer[pixelKey];
     
-    // Clamp to image bounds
-    sourceX = std::max(0, std::min(sourceX, (int)m_srcImage->width() - 1));
-    sourceY = std::max(0, std::min(sourceY, (int)m_srcImage->height() - 1));
+    // Accumulate displacement (reduce intensity to prevent duplication)
+    storedDisp.first += moveX * effectStrength * 0.3;
+    storedDisp.second += moveY * effectStrength * 0.3;
+    
+    // Cap the displacement to prevent runaway effects
+    double maxDisp = m_brushSize * 0.8; // Increased cap for more freedom
+    storedDisp.first = std::max(-maxDisp, std::min(maxDisp, storedDisp.first));
+    storedDisp.second = std::max(-maxDisp, std::min(maxDisp, storedDisp.second));
+    
+    // Calculate where this pixel should come from (reverse displacement)
+    double sourceX = x - storedDisp.first;
+    double sourceY = y - storedDisp.second;
+    
+    // Clamp to image bounds with additional margin to prevent edge artifacts
+    double margin = 2.0; // Small margin to prevent edge sampling
+    sourceX = std::max(margin, std::min(sourceX, (double)m_srcImage->width() - 1 - margin));
+    sourceY = std::max(margin, std::min(sourceY, (double)m_srcImage->height() - 1 - margin));
+    
+    // Convert to integer coordinates for sampling
+    int sourceXi = (int)sourceX;
+    int sourceYi = (int)sourceY;
     
     // Sample from the source position
-    *m_dstAddress = get_pixel_fast<ImageTraits>(m_srcImage, sourceX, sourceY);
+    *m_dstAddress = get_pixel_fast<ImageTraits>(m_srcImage, sourceXi, sourceYi);
   }
 
 protected:
@@ -2164,13 +2377,20 @@ protected:
   const Image* m_srcImage;
   int m_centerX, m_centerY;
   int m_lastCenterX, m_lastCenterY;
+  int m_initialCenterX, m_initialCenterY; // Fixed reference point for Snake Hook mode
   bool m_initialized;
   double m_intensity;
   double m_falloff;
+  double m_influenceRange;
+  int m_mode;
   double m_smoothMoveX, m_smoothMoveY;
+  doc::SymmetryIndex m_currentSymmetryIndex;
   
   // Simple displacement tracking
   double m_totalDisplacementX, m_totalDisplacementY;
+  
+  // Displacement buffer for persistent effects
+  std::map<std::pair<int, int>, std::pair<double, double>> m_displacementBuffer;
 };
 
 

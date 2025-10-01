@@ -155,6 +155,8 @@ private:
   class SpraySpeedField;
   class LiquifyIntensityField;
   class LiquifyFalloffField;
+  class LiquifyInfluenceField;
+  class LiquifyModeField;
   class SelectionModeField;
   class GradientTypeField;
   class TransparentColorField;
@@ -196,10 +198,14 @@ private:
   SprayWidthField* m_sprayWidth;
   SpraySpeedField* m_spraySpeed;
   ui::Box* m_liquifyBox;
+  ui::Label* m_liquifyModeLabel;
+  LiquifyModeField* m_liquifyMode;
   ui::Label* m_liquifyIntensityLabel;
   LiquifyIntensityField* m_liquifyIntensity;
   ui::Label* m_liquifyFalloffLabel;
   LiquifyFalloffField* m_liquifyFalloff;
+  ui::Label* m_liquifyInfluenceLabel;
+  LiquifyInfluenceField* m_liquifyInfluence;
   ui::Box* m_selectionOptionsBox;
   DitheringSelector* m_ditheringSelector;
   SelectionModeField* m_selectionMode;
